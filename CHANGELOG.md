@@ -1,5 +1,16 @@
 # Optimizely Swift SDK Changelog
 
+## Unreleased
+
+### New Features
+
+- **Secure Persistence Keys**: Added opt-in secure persistence key derivation via `OptimizelySdkSettings` to avoid storing raw sdkKey values in local persistence identifiers for datafile cache, last-modified metadata, and ODP event queue persistence.
+- **Custom Persistence Strategy**: Added a stable protocol-based extension point (`OptimizelyPersistenceKeyStrategy`) for deterministic, app-defined persistence identifier generation.
+
+### Functionality Enhancement
+
+- **Legacy Persistence Migration**: Added automatic, safe, idempotent migration from legacy raw-key persistence artifacts to derived identifiers, with cleanup of migrated legacy entries.
+
 ## 5.3.0
 May 4, 2026
 

@@ -105,7 +105,8 @@ open class OptimizelyClient: NSObject {
                                                    cacheSize: sdkSettings.segmentsCacheSize,
                                                    cacheTimeoutInSecs: sdkSettings.segmentsCacheTimeoutInSecs,
                                                    timeoutForSegmentFetchInSecs: sdkSettings.timeoutForSegmentFetchInSecs,
-                                                   timeoutForEventDispatchInSecs: sdkSettings.timeoutForOdpEventInSecs)
+                                                   timeoutForEventDispatchInSecs: sdkSettings.timeoutForOdpEventInSecs,
+                                                   persistenceKeyStrategy: sdkSettings.persistenceKeyStrategy)
         let userProfileService = userProfileService ?? DefaultUserProfileService()
         let logger = logger ?? DefaultLogger()
         type(of: logger).logLevel = defaultLogLevel ?? .info
@@ -113,13 +114,14 @@ open class OptimizelyClient: NSObject {
         self.registerServices(sdkKey: sdkKey,
                               logger: logger,
                               eventDispatcher: eventDispatcher ?? DefaultEventDispatcher.sharedInstance,
-                              datafileHandler: datafileHandler ?? DefaultDatafileHandler(),
+                              datafileHandler: datafileHandler ?? DefaultDatafileHandler(persistenceKeyStrategy: sdkSettings.persistenceKeyStrategy),
                               decisionService: DefaultDecisionService(userProfileService: userProfileService),
                               notificationCenter: DefaultNotificationCenter())
         
         self.logger = HandlerRegistryService.shared.injectLogger()
         self.eventDispatcher = HandlerRegistryService.shared.injectEventDispatcher(sdkKey: self.sdkKey)
         self.datafileHandler = HandlerRegistryService.shared.injectDatafileHandler(sdkKey: self.sdkKey)
+        (self.datafileHandler as? DefaultDatafileHandler)?.persistenceKeyStrategy = self.sdkSettings.persistenceKeyStrategy
         self.decisionService = HandlerRegistryService.shared.injectDecisionService(sdkKey: self.sdkKey)
         self.notificationCenter = HandlerRegistryService.shared.injectNotificationCenter(sdkKey: self.sdkKey)
         

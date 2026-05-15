@@ -33,23 +33,53 @@ open class OdpEventManager {
     let notify = DispatchGroup()
     // track if flush is currently in progress
     private var isFlushing = false
+    let persistenceKeyStrategy: OptimizelyPersistenceKeyStrategy
     
     /// OdpEventManager init
     /// - Parameters:
     ///   - sdkKey: datafile sdkKey
+    ///   - persistenceKeyStrategy: persistence key derivation strategy
     ///   - apiManager: OdpEventApiManager
     ///   - resourceTimeoutInSecs: timeout for event dispatch
     public init(sdkKey: String,
+                persistenceKeyStrategy: OptimizelyPersistenceKeyStrategy = DefaultPersistenceKeyStrategy(),
                 apiManager: OdpEventApiManager? = nil,
                 resourceTimeoutInSecs: Int? = nil) {
         self.apiMgr = apiManager ?? OdpEventApiManager(timeout: resourceTimeoutInSecs)
+        self.persistenceKeyStrategy = persistenceKeyStrategy
         
         self.queueLock = DispatchQueue(label: "event")
         
         // a separate event queue for each sdkKey (which may have own ODP public key)
-        let storeName = "OPTEvent-ODP-\(sdkKey)"
+        let storeName = persistenceKeyStrategy.odpEventQueueStoreName(sdkKey: sdkKey)
+        OdpEventManager.migrateLegacyQueueIfNeeded(sdkKey: sdkKey, derivedStoreName: storeName)
         self.eventQueue = DataStoreQueueStackImpl<OdpEvent>(queueStackName: "odp",
                                                             dataStore: DataStoreFile<[Data]>(storeName: storeName))
+    }
+
+    static func migrateLegacyQueueIfNeeded(sdkKey: String, derivedStoreName: String) {
+        let defaultStrategy = DefaultPersistenceKeyStrategy()
+        let legacyStoreName = defaultStrategy.odpEventQueueStoreName(sdkKey: sdkKey)
+
+        if legacyStoreName == derivedStoreName {
+            return
+        }
+
+        let legacyStore = DataStoreFile<[Data]>(storeName: legacyStoreName, async: false)
+        let derivedStore = DataStoreFile<[Data]>(storeName: derivedStoreName, async: false)
+
+        let legacyKey = legacyStoreName
+        let derivedKey = derivedStoreName
+
+        let hasDerivedData = derivedStore.getItem(forKey: derivedKey) is [Data]
+
+        if !hasDerivedData, let legacyPayload = legacyStore.getItem(forKey: legacyKey) as? [Data] {
+            derivedStore.saveItem(forKey: derivedKey, value: legacyPayload)
+        }
+
+        if derivedStore.getItem(forKey: derivedKey) is [Data] {
+            legacyStore.removeItem(forKey: legacyKey)
+        }
     }
     
     // MARK: - events

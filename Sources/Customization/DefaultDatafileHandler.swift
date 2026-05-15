@@ -33,6 +33,13 @@ open class DefaultDatafileHandler: OPTDatafileHandler {
     let sharedDataStore = DataStoreUserDefaults()
     // datastore for Datafile downloads
     var datafileCache = AtomicDictionary<String, OPTDataStore>()
+    var migratedSdkKeys = AtomicDictionary<String, Bool>()
+    public var persistenceKeyStrategy: OptimizelyPersistenceKeyStrategy {
+        didSet {
+            datafileCache.removeAll()
+            migratedSdkKeys.removeAll()
+        }
+    }
     
     // and our download queue to speed things up.
     let downloadQueue = DispatchQueue(label: "DefaultDatafileHandlerQueue")
@@ -40,7 +47,13 @@ open class DefaultDatafileHandler: OPTDatafileHandler {
     // network reachability
     let reachability = NetworkReachability(maxContiguousFails: 1)
 
-    public required init() {}
+    public required init() {
+        self.persistenceKeyStrategy = DefaultPersistenceKeyStrategy()
+    }
+
+    public init(persistenceKeyStrategy: OptimizelyPersistenceKeyStrategy) {
+        self.persistenceKeyStrategy = persistenceKeyStrategy
+    }
     
     // MARK: - download datafile
     
@@ -143,12 +156,14 @@ open class DefaultDatafileHandler: OPTDatafileHandler {
     }
     
     open func getRequest(sdkKey: String) -> URLRequest? {
+        ensurePersistenceMigration(sdkKey: sdkKey)
+
         let str = String(format: endPointStringFormat, sdkKey)
         guard let url = URL(string: str) else { return nil }
         
         var request = URLRequest(url: url)
         
-        if let lastModified = sharedDataStore.getLastModified(sdkKey: sdkKey), isDatafileSaved(sdkKey: sdkKey) {
+        if let lastModified = sharedDataStore.getLastModified(itemKey: getLastModifiedKey(sdkKey: sdkKey)), isDatafileSaved(sdkKey: sdkKey) {
             request.setLastModified(lastModified: lastModified)
         }
         
@@ -164,7 +179,7 @@ open class DefaultDatafileHandler: OPTDatafileHandler {
                 _ = try JSONSerialization.jsonObject(with: data)
                 self.saveDatafile(sdkKey: sdkKey, dataFile: data)
                 if let lastModified = response.getLastModified() {
-                    self.sharedDataStore.setLastModified(sdkKey: sdkKey, lastModified: lastModified)
+                    self.sharedDataStore.setLastModified(itemKey: self.getLastModifiedKey(sdkKey: sdkKey), lastModified: lastModified)
                 }
                 return data
             } catch {
@@ -212,23 +227,23 @@ open class DefaultDatafileHandler: OPTDatafileHandler {
     // MARK: - datafile store
     
     open func createDataStore(sdkKey: String) -> OPTDataStore {
-        return DataStoreFile<Data>(storeName: sdkKey)
+        return DataStoreFile<Data>(storeName: getDatafileStoreName(sdkKey: sdkKey))
     }
     
     public func saveDatafile(sdkKey: String, dataFile: Data) {
-        getDatafileCache(sdkKey: sdkKey).saveItem(forKey: sdkKey, value: dataFile)
+        getDatafileCache(sdkKey: sdkKey).saveItem(forKey: getDatafileCacheKey(sdkKey: sdkKey), value: dataFile)
     }
     
     public func loadSavedDatafile(sdkKey: String) -> Data? {
-        return getDatafileCache(sdkKey: sdkKey).getItem(forKey: sdkKey) as? Data
+        return getDatafileCache(sdkKey: sdkKey).getItem(forKey: getDatafileCacheKey(sdkKey: sdkKey)) as? Data
     }
     
     public func isDatafileSaved(sdkKey: String) -> Bool {
-        return getDatafileCache(sdkKey: sdkKey).getItem(forKey: sdkKey) as? Data != nil
+        return getDatafileCache(sdkKey: sdkKey).getItem(forKey: getDatafileCacheKey(sdkKey: sdkKey)) is Data
     }
     
     public func removeSavedDatafile(sdkKey: String) {
-        getDatafileCache(sdkKey: sdkKey).removeItem(forKey: sdkKey)
+        getDatafileCache(sdkKey: sdkKey).removeItem(forKey: getDatafileCacheKey(sdkKey: sdkKey))
     }
 
 }
@@ -321,6 +336,8 @@ extension DefaultDatafileHandler {
     }
     
     func getDatafileCache(sdkKey: String) -> OPTDataStore {
+        ensurePersistenceMigration(sdkKey: sdkKey)
+
         if let cache = datafileCache[sdkKey] {
             return cache
         } else {
@@ -329,18 +346,97 @@ extension DefaultDatafileHandler {
             return store
         }
     }
+
+    func getDatafileStoreName(sdkKey: String) -> String {
+        return persistenceKeyStrategy.datafileStoreName(sdkKey: sdkKey)
+    }
+
+    func getDatafileCacheKey(sdkKey: String) -> String {
+        return persistenceKeyStrategy.datafileCacheKey(sdkKey: sdkKey)
+    }
+
+    func getLastModifiedKey(sdkKey: String) -> String {
+        return persistenceKeyStrategy.lastModifiedKey(sdkKey: sdkKey)
+    }
+
+    func ensurePersistenceMigration(sdkKey: String) {
+        if migratedSdkKeys[sdkKey] == true {
+            return
+        }
+
+        migrateDatafileArtifacts(sdkKey: sdkKey)
+        migrateLastModifiedMetadata(sdkKey: sdkKey)
+        migratedSdkKeys[sdkKey] = true
+    }
+
+    func migrateDatafileArtifacts(sdkKey: String) {
+        let defaultStrategy = DefaultPersistenceKeyStrategy()
+
+        let legacyStoreName = defaultStrategy.datafileStoreName(sdkKey: sdkKey)
+        let legacyDataKey = defaultStrategy.datafileCacheKey(sdkKey: sdkKey)
+        let derivedStoreName = getDatafileStoreName(sdkKey: sdkKey)
+        let derivedDataKey = getDatafileCacheKey(sdkKey: sdkKey)
+
+        if legacyStoreName == derivedStoreName && legacyDataKey == derivedDataKey {
+            return
+        }
+
+        let legacyStore = DataStoreFile<Data>(storeName: legacyStoreName, async: false)
+        let derivedStore = DataStoreFile<Data>(storeName: derivedStoreName, async: false)
+
+        let hasDerivedData = derivedStore.getItem(forKey: derivedDataKey) is Data
+        if !hasDerivedData, let legacyData = legacyStore.getItem(forKey: legacyDataKey) as? Data {
+            derivedStore.saveItem(forKey: derivedDataKey, value: legacyData)
+        }
+
+        if derivedStore.getItem(forKey: derivedDataKey) is Data {
+            legacyStore.removeItem(forKey: legacyDataKey)
+        }
+    }
+
+    func migrateLastModifiedMetadata(sdkKey: String) {
+        let defaultStrategy = DefaultPersistenceKeyStrategy()
+
+        let legacyKey = defaultStrategy.lastModifiedKey(sdkKey: sdkKey)
+        let derivedKey = getLastModifiedKey(sdkKey: sdkKey)
+
+        if legacyKey == derivedKey {
+            return
+        }
+
+        if sharedDataStore.getLastModified(itemKey: derivedKey) == nil,
+           let legacyValue = sharedDataStore.getLastModified(itemKey: legacyKey) {
+            sharedDataStore.setLastModified(itemKey: derivedKey, lastModified: legacyValue)
+        }
+
+        if sharedDataStore.getLastModified(itemKey: derivedKey) != nil {
+            sharedDataStore.removeLastModified(itemKey: legacyKey)
+        }
+    }
     
 }
 
 // MARK: - others
 
 extension DataStoreUserDefaults {
+    func getLastModified(itemKey: String) -> String? {
+        return getItem(forKey: itemKey) as? String
+    }
+
+    func setLastModified(itemKey: String, lastModified: String) {
+        saveItem(forKey: itemKey, value: lastModified)
+    }
+
+    func removeLastModified(itemKey: String) {
+        removeItem(forKey: itemKey)
+    }
+
     func getLastModified(sdkKey: String) -> String? {
-        return getItem(forKey: "OPTLastModified-" + sdkKey) as? String
+        return getLastModified(itemKey: DefaultPersistenceKeyStrategy().lastModifiedKey(sdkKey: sdkKey))
     }
     
     func setLastModified(sdkKey: String, lastModified: String) {
-        saveItem(forKey: "OPTLastModified-" + sdkKey, value: lastModified)
+        setLastModified(itemKey: DefaultPersistenceKeyStrategy().lastModifiedKey(sdkKey: sdkKey), lastModified: lastModified)
     }
 }
 

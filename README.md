@@ -89,6 +89,54 @@ optimizely.start{ result in
 
 See the Optimizely Feature Experimentation [developer documentation](https://docs.developers.optimizely.com/experimentation/v4.0-full-stack/docs/swift-sdk) to learn how to set up your first Swift project and use the SDK.
 
+### Secure persistence keys (optional)
+
+By default, the SDK preserves legacy persistence behavior.
+
+If you want to avoid raw sdkKey values in local persistence identifiers (for example datafile cache filenames, last-modified UserDefaults keys, and ODP event queue filenames), enable secure persistence via `OptimizelySdkSettings`:
+
+```swift
+let settings = OptimizelySdkSettings(enableSecurePersistence: true)
+
+let optimizely = OptimizelyClient(
+    sdkKey: "your-sdk-key",
+    settings: settings
+)
+```
+
+The default secure strategy uses deterministic SHA-256-derived identifiers.
+
+You can also provide a custom deterministic strategy by conforming to `OptimizelyPersistenceKeyStrategy`:
+
+```swift
+struct MyPersistenceKeyStrategy: OptimizelyPersistenceKeyStrategy {
+    private let base = SecureHashPersistenceKeyStrategy(namespace: "my-app")
+
+    func datafileStoreName(sdkKey: String) -> String {
+        return base.datafileStoreName(sdkKey: sdkKey)
+    }
+
+    func datafileCacheKey(sdkKey: String) -> String {
+        return base.datafileCacheKey(sdkKey: sdkKey)
+    }
+
+    func lastModifiedKey(sdkKey: String) -> String {
+        return base.lastModifiedKey(sdkKey: sdkKey)
+    }
+
+    func odpEventQueueStoreName(sdkKey: String) -> String {
+        return base.odpEventQueueStoreName(sdkKey: sdkKey)
+    }
+}
+
+let settings = OptimizelySdkSettings(
+    enableSecurePersistence: true,
+    persistenceKeyStrategy: MyPersistenceKeyStrategy()
+)
+```
+
+When secure persistence is enabled, the SDK attempts to migrate legacy raw-key persistence artifacts to the derived identifiers and then cleans up legacy entries. Migration is designed to be safe and idempotent.
+
 
 ### Contributing
 Please see [CONTRIBUTING](CONTRIBUTING.md).

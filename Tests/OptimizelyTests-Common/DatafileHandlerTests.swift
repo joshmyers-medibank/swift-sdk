@@ -458,4 +458,48 @@ class DatafileHandlerTests: XCTestCase {
         XCTAssert(project.revision == "241")
     }
 
+    func testSecurePersistenceMigratesLegacyDatafileAndLastModified() {
+        let testSDKKey = "\(sdkKey)-secure-persistence"
+        let legacyData = "{\"revision\":\"1\"}".data(using: .utf8)!
+        let legacyStore = DataStoreFile<Data>(storeName: testSDKKey, async: false)
+        legacyStore.saveItem(forKey: testSDKKey, value: legacyData)
+
+        let sharedDataStore = DataStoreUserDefaults()
+        sharedDataStore.setLastModified(sdkKey: testSDKKey, lastModified: "legacy-last-modified")
+
+        let strategy = SecureHashPersistenceKeyStrategy(namespace: "unit-test")
+        let handler = DefaultDatafileHandler(persistenceKeyStrategy: strategy)
+
+        let loaded = handler.loadSavedDatafile(sdkKey: testSDKKey)
+        XCTAssertEqual(loaded, legacyData)
+
+        let derivedStoreName = strategy.datafileStoreName(sdkKey: testSDKKey)
+        let derivedDataKey = strategy.datafileCacheKey(sdkKey: testSDKKey)
+        let derivedStore = DataStoreFile<Data>(storeName: derivedStoreName, async: false)
+
+        XCTAssertEqual(derivedStore.getItem(forKey: derivedDataKey) as? Data, legacyData)
+        XCTAssertNil(legacyStore.getItem(forKey: testSDKKey) as? Data)
+
+        let derivedLastModifiedKey = strategy.lastModifiedKey(sdkKey: testSDKKey)
+        XCTAssertEqual(sharedDataStore.getLastModified(itemKey: derivedLastModifiedKey), "legacy-last-modified")
+        XCTAssertNil(sharedDataStore.getLastModified(sdkKey: testSDKKey))
+    }
+
+    func testSecurePersistenceMigrationIsIdempotent() {
+        let testSDKKey = "\(sdkKey)-secure-persistence-idempotent"
+        let legacyData = "data".data(using: .utf8)!
+        let legacyStore = DataStoreFile<Data>(storeName: testSDKKey, async: false)
+        legacyStore.saveItem(forKey: testSDKKey, value: legacyData)
+
+        let strategy = SecureHashPersistenceKeyStrategy(namespace: "unit-test")
+        let handler = DefaultDatafileHandler(persistenceKeyStrategy: strategy)
+
+        XCTAssertEqual(handler.loadSavedDatafile(sdkKey: testSDKKey), legacyData)
+        XCTAssertEqual(handler.loadSavedDatafile(sdkKey: testSDKKey), legacyData)
+
+        let derivedStore = DataStoreFile<Data>(storeName: strategy.datafileStoreName(sdkKey: testSDKKey), async: false)
+        XCTAssertEqual(derivedStore.getItem(forKey: strategy.datafileCacheKey(sdkKey: testSDKKey)) as? Data, legacyData)
+        XCTAssertNil(legacyStore.getItem(forKey: testSDKKey) as? Data)
+    }
+
 }

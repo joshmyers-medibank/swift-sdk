@@ -34,6 +34,7 @@ public class OdpManager {
     ///   - cacheTimeoutInSecs: segment cache timeout
     ///   - timeoutForSegmentFetchInSecs: timeout for segment fetch
     ///   - timeoutForEventDispatchInSecs: timeout for event dispatch
+    ///   - persistenceKeyStrategy: persistence key derivation strategy
     ///   - segmentManager: ODPSegmentManager
     ///   - eventManager: ODPEventManager
     public init(sdkKey: String,
@@ -43,6 +44,7 @@ public class OdpManager {
                 cacheTimeoutInSecs: Int,
                 timeoutForSegmentFetchInSecs: Int? = nil,
                 timeoutForEventDispatchInSecs: Int? = nil,
+                persistenceKeyStrategy: OptimizelyPersistenceKeyStrategy = DefaultPersistenceKeyStrategy(),
                 segmentManager: OdpSegmentManager? = nil,
                 eventManager: OdpEventManager? = nil) {
         
@@ -57,6 +59,7 @@ public class OdpManager {
                                                                   cacheTimeoutInSecs: cacheTimeoutInSecs,
                                                                   resourceTimeoutInSecs: timeoutForSegmentFetchInSecs)
         self.eventManager = eventManager ?? OdpEventManager(sdkKey: sdkKey,
+                                                            persistenceKeyStrategy: persistenceKeyStrategy,
                                                             resourceTimeoutInSecs: timeoutForEventDispatchInSecs)
         
         self.odpConfig = OdpConfig()

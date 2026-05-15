@@ -558,6 +558,27 @@ class OdpEventManagerTests: XCTestCase {
         XCTAssertEqual("test-host", apiManager.receivedApiHost)
         XCTAssertEqual("test-key", apiManager.receivedApiKey)
     }
+
+    func testSecurePersistenceMigratesLegacyQueueStore() {
+        let sdkKey = "secure-odp-sdk-key"
+        let legacyManager = OdpEventManager(sdkKey: sdkKey, apiManager: apiManager)
+        legacyManager.odpConfig = OdpConfig()
+
+        legacyManager.dispatch(OdpEvent(type: "t1", action: "a1", identifiers: [:], data: [:]))
+        XCTAssertEqual(1, legacyManager.eventQueue.count)
+
+        let strategy = SecureHashPersistenceKeyStrategy(namespace: "unit-test")
+        let secureManager = OdpEventManager(sdkKey: sdkKey,
+                                            persistenceKeyStrategy: strategy,
+                                            apiManager: apiManager)
+        secureManager.odpConfig = OdpConfig()
+
+        XCTAssertEqual(1, secureManager.eventQueue.count)
+
+        let legacyStoreName = DefaultPersistenceKeyStrategy().odpEventQueueStoreName(sdkKey: sdkKey)
+        let legacyStore = DataStoreFile<[Data]>(storeName: legacyStoreName, async: false)
+        XCTAssertNil(legacyStore.getItem(forKey: legacyStoreName) as? [Data])
+    }
     
     // MARK: - Utils
     
